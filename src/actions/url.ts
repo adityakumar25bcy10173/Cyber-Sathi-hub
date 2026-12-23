@@ -1,127 +1,124 @@
 "use server"
 
-const SUSPICIOUS_TLDS = ['.xyz', '.top', '.club', '.work', '.click', '.loan', '.fit', '.gq', '.cf', '.tk', '.ml', '.cc', '.buzz'];
+import { isIP } from "node:net";
+
+const SUSPICIOUS_TLDS = [".xyz", ".top", ".club", ".work", ".click", ".loan", ".fit", ".gq", ".cf", ".tk", ".ml", ".cc", ".buzz"];
 const SUSPICIOUS_KEYWORDS = [
-  'login', 'verify', 'update', 'banking', 'secure', 'account', 'recover',
-  'signin', 'paypal', 'apple', 'google', 'wallet', 'crypto', 'bonus', 'free', 'kyc',
-  'support', 'claim', 'service', 'validation', 'authenticate', 'password', 'webscr'
+  "login", "verify", "update", "banking", "secure", "account", "recover",
+  "signin", "paypal", "apple", "google", "wallet", "crypto", "bonus", "free", "kyc",
+  "support", "claim", "service", "validation", "authenticate", "password", "webscr"
 ];
 
 export interface UrlAnalysisResponse {
   status: "success" | "error";
-  threat_assessment?: any;
-  report?: any;
-  data?: any;
+  threat_assessment?: Record<string, unknown>;
+  report?: Record<string, unknown>;
+  data?: Record<string, unknown>;
   error?: string;
 }
 
 export async function analyzeUrl(targetUrl: string): Promise<UrlAnalysisResponse> {
-  try {
-    const rawUrl = (targetUrl || '').trim();
-    if (!rawUrl) {
-      return { status: "error", error: "No URL provided" };
-    }
-
-    const normalizedUrl = rawUrl.startsWith('http://') || rawUrl.startsWith('https://') 
-      ? rawUrl 
-      : 'http://' + rawUrl;
-
-    let parsed: URL;
-    try {
-      parsed = new URL(normalizedUrl);
-    } catch {
-      return { status: "error", error: "Invalid URL format provided." };
-    }
-
-    const hostname = (parsed.hostname || '').toLowerCase();
-    const pathname = parsed.pathname || '';
-    const search = parsed.search || '';
-
-    const flags: string[] = [];
-    let riskScore = 0;
-
-    // 1. IP as hostname
-    const isIp = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
-    if (isIp) {
-      flags.push("Direct IP address used instead of domain name");
-      riskScore += 40;
-    }
-
-    // 2. Suspicious TLD
-    const matchedTld = SUSPICIOUS_TLDS.filter(tld => hostname.endsWith(tld));
-    if (matchedTld.length > 0) {
-      flags.push(`Domain uses high-abuse TLD (${matchedTld[0]})`);
-      riskScore += 25;
-    }
-
-    // 3. Excessive subdomains
-    const subdomainParts = hostname.split('.');
-    const subdomainCount = isIp ? 0 : Math.max(0, subdomainParts.length - 2);
-    if (subdomainCount > 2) {
-      flags.push(`Excessive subdomain nesting detected (${subdomainCount} subdomains)`);
-      riskScore += 20;
-    }
-
-    // 4. Phishing keywords
-    const lowerFull = (hostname + pathname + search).toLowerCase();
-    const foundKeywords = SUSPICIOUS_KEYWORDS.filter(kw => lowerFull.includes(kw));
-    if (foundKeywords.length > 0) {
-      flags.push(`Target contains credential harvesting keywords: ${foundKeywords.join(', ')}`);
-      riskScore += 30;
-    }
-
-    // 5. Length & Obfuscation
-    if (rawUrl.length > 90) {
-      flags.push(`Anomalous URL length (${rawUrl.length} characters)`);
-      riskScore += 15;
-    }
-
-    if (rawUrl.includes('@')) {
-      flags.push("Presence of '@' character indicates credential obfuscation");
-      riskScore += 35;
-    }
-
-    const isHttps = rawUrl.startsWith('https://');
-    if (!isHttps) {
-      flags.push("Non-secure HTTP transport protocol detected");
-      riskScore += 10;
-    }
-
-    let severity = "LOW";
-    let verdict = "SAFE / LOW RISK";
-    if (riskScore >= 50) {
-      severity = "HIGH";
-      verdict = "MALICIOUS / PHISHING SUSPECT";
-    } else if (riskScore >= 25) {
-      severity = "MEDIUM";
-      verdict = "SUSPICIOUS HEURISTICS";
-    }
-
-    const assessment = {
-      url: rawUrl,
-      domain: hostname,
-      protocol: isHttps ? "HTTPS" : "HTTP",
-      severity: severity,
-      threat_score: Math.min(100, riskScore),
-      verdict: verdict,
-      anomalies_detected: flags.length > 0 ? flags : ["No suspicious heuristics detected."],
-      heuristic_signals: {
-        ip_host: isIp,
-        high_risk_tld: matchedTld.length > 0,
-        credential_target_terms: foundKeywords,
-        url_length: rawUrl.length,
-        ml_analysis: `Heuristic & Pattern Detection Engine: ${Math.min(100, riskScore)}% confidence`
-      }
-    };
-
-    return {
-      status: "success",
-      threat_assessment: assessment,
-      report: assessment,
-      data: assessment
-    };
-  } catch (error: any) {
-    console.error("URL Analysis Error:", error);
-    return { status: "error", error: error?.message || "URL Scan Failed." };
+  const rawUrl = (targetUrl || "").trim();
+  if (!rawUrl) {
+    return { status: "error", error: "No URL provided." };
   }
+
+  let parsed: URL;
+  try {
+    const normalizedUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+    parsed = new URL(normalizedUrl);
+  } catch {
+    return { status: "error", error: "Invalid URL format provided." };
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { status: "error", error: "Only HTTP and HTTPS URLs can be analyzed." };
+  }
+  if (!parsed.hostname || !parsed.hostname.includes(".")) {
+    return { status: "error", error: "Please provide a fully qualified domain or IP address." };
+  }
+
+  const hostname = parsed.hostname.toLowerCase();
+  const pathname = parsed.pathname || "";
+  const search = parsed.search || "";
+  const flags: string[] = [];
+  let riskScore = 0;
+
+  const ipVersion = isIP(hostname);
+  const isIp = ipVersion !== 0;
+  if (isIp) {
+    flags.push("Direct IP address used instead of a domain name");
+    riskScore += 40;
+  }
+
+  const matchedTld = SUSPICIOUS_TLDS.filter((tld) => hostname.endsWith(tld));
+  if (matchedTld.length > 0) {
+    flags.push(`Domain uses a TLD associated with elevated abuse (${matchedTld[0]})`);
+    riskScore += 25;
+  }
+
+  const subdomainCount = isIp ? 0 : Math.max(0, hostname.split(".").length - 2);
+  if (subdomainCount > 2) {
+    flags.push(`Excessive subdomain nesting detected (${subdomainCount} subdomains)`);
+    riskScore += 20;
+  }
+
+  const lowerFull = `${hostname}${pathname}${search}`.toLowerCase();
+  const foundKeywords = SUSPICIOUS_KEYWORDS.filter((keyword) => lowerFull.includes(keyword));
+  if (foundKeywords.length > 0) {
+    flags.push(`Potentially deceptive keywords detected: ${foundKeywords.join(", ")}`);
+    riskScore += 30;
+  }
+
+  if (rawUrl.length > 90) {
+    flags.push(`Unusually long URL (${rawUrl.length} characters)`);
+    riskScore += 15;
+  }
+
+  if (parsed.username || parsed.password) {
+    flags.push("URL contains embedded user information before the hostname");
+    riskScore += 35;
+  }
+
+  const isHttps = parsed.protocol === "https:";
+  if (!isHttps) {
+    flags.push("URL does not use HTTPS transport");
+    riskScore += 10;
+  }
+
+  const threatScore = Math.min(100, riskScore);
+  const severity = threatScore >= 50 ? "HIGH" : threatScore >= 25 ? "MEDIUM" : "LOW";
+  const verdict = severity === "HIGH"
+    ? "HIGH RISK — REVIEW CAREFULLY"
+    : severity === "MEDIUM"
+      ? "SUSPICIOUS HEURISTICS DETECTED"
+      : "NO HIGH-RISK HEURISTICS DETECTED";
+
+  const assessment = {
+    url: rawUrl,
+    domain: hostname,
+    protocol: isHttps ? "HTTPS" : "HTTP",
+    severity,
+    threat_score: threatScore,
+    verdict,
+    anomalies_detected: flags.length > 0 ? flags : ["No configured suspicious heuristics were detected."],
+    analysis_type: "rule-based heuristic analysis",
+    heuristic_signals: {
+      ip_host: isIp,
+      ip_version: ipVersion || null,
+      high_risk_tld: matchedTld.length > 0,
+      credential_target_terms: foundKeywords,
+      embedded_url_credentials: Boolean(parsed.username || parsed.password),
+      url_length: rawUrl.length,
+    },
+    disclaimer:
+      "Heuristic results are indicative only. A low score does not prove a URL is safe; verify links independently.",
+  };
+
+  return {
+    status: "success",
+    threat_assessment: assessment,
+    report: assessment,
+    data: assessment,
+  };
 }
