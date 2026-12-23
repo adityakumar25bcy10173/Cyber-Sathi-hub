@@ -110,6 +110,8 @@ export async function analyzeUrl(targetUrl: string): Promise<UrlAnalysisResponse
       credential_target_terms: foundKeywords,
       embedded_url_credentials: Boolean(parsed.username || parsed.password),
       url_length: rawUrl.length,
+      // Kept for compatibility with the existing UI; this is not an ML confidence score.
+      ml_analysis: "Rule-based heuristic analysis only — no ML confidence is calculated.",
     },
     disclaimer:
       "Heuristic results are indicative only. A low score does not prove a URL is safe; verify links independently.",
